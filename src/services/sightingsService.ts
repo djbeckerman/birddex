@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { fetchBirdNames } from '../api/ebird';
 import type { SpottedEntry, Bird } from '../types/bird';
 import type { SightingRow } from '../types/database';
 
@@ -141,10 +142,17 @@ export async function migrateSightings(
     (existing ?? []).map((r: { species_code: string }) => r.species_code),
   );
 
-  const toInsert = codes
-    .filter((code) => !alreadySynced.has(code))
+  const toSync = codes.filter((code) => !alreadySynced.has(code));
+
+  // This often runs before the local bird list has loaded, so look up any names
+  // it can't give us. Otherwise the sighting is saved with only a code.
+  const names = await fetchBirdNames(
+    toSync.filter((code) => !allBirds.some((b) => b.speciesCode === code)),
+  );
+
+  const toInsert = toSync
     .map((code) => {
-      const bird = allBirds.find((b) => b.speciesCode === code);
+      const bird = allBirds.find((b) => b.speciesCode === code) ?? names[code];
       const entry = local[code];
       return toSightingInsert(userId, code, bird?.comName ?? '', bird?.sciName ?? '', entry);
     });

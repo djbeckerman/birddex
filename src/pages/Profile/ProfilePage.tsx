@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useBirdStore } from '../../store/useBirdStore';
+import { useBirdNames } from '../../hooks/useBirdNames';
 import { SPIRIT_BIRDS } from '../../data/spiritBirds';
 import * as friendsService from '../../services/friendsService';
 import type { SightingRow } from '../../types/database';
@@ -19,10 +20,12 @@ function speciesHue(code: string): number {
 
 function CollectionTile({
   sighting,
+  name,
   mySpeciesCodes,
   isFriend,
 }: {
   sighting: SightingRow;
+  name: string;
   mySpeciesCodes: Set<string>;
   isFriend: boolean;
 }) {
@@ -33,9 +36,9 @@ function CollectionTile({
     <div
       className="pp-tile"
       style={{ '--tile-hue': hue } as React.CSSProperties}
-      title={sighting.common_name ?? sighting.species_code}
+      title={name}
     >
-      <span className="pp-tile-name">{sighting.common_name ?? sighting.species_code}</span>
+      <span className="pp-tile-name">{name}</span>
       {isFriend && (
         <span className={`pp-tile-badge ${iHaveToo ? 'pp-tile-badge--shared' : 'pp-tile-badge--missing'}`}>
           {iHaveToo ? '✓' : '!'}
@@ -69,6 +72,8 @@ export function ProfilePage() {
     queryFn: () => friendsService.getUserSightings(profile!.id),
     enabled: !!profile?.id && (profile.is_public || isOwnProfile),
   });
+
+  const birdName = useBirdNames(sightings);
 
   const { data: friendshipStatus = 'none', isLoading: friendshipLoading } = useQuery({
     queryKey: ['friendship-status', session?.user.id, profile?.id],
@@ -278,6 +283,7 @@ export function ProfilePage() {
               <CollectionTile
                 key={s.id}
                 sighting={s}
+                name={birdName(s)}
                 mySpeciesCodes={mySpeciesCodes}
                 isFriend={isFriend && !isOwnProfile}
               />

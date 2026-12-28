@@ -6,7 +6,7 @@ import { useBirdStore } from '../../store/useBirdStore';
 import { useBirdCollection } from '../../hooks/useBirdCollection';
 import { CaughtAnimation } from '../../components/CaughtAnimation/CaughtAnimation';
 import { fetchBirdPhoto } from '../../api/inaturalist';
-import { identifyBySound, identifyByPhoto, type IdentifyMatch } from '../../api/identify';
+import { identifyBySound, identifyByPhoto, wakeIdentifyServer, type IdentifyMatch } from '../../api/identify';
 import { getBirdContent } from '../../services/birdContent';
 import { getPositionOnce, formatCoordsLabel } from '../../utils/gps';
 import { getRarityTier, RARITY_META } from '../../utils/rarity';
@@ -26,6 +26,8 @@ export function IdentifyPage({ onClose }: { onClose: () => void }) {
   const [caughtBird, setCaughtBird] = useState<BirdWithMeta | null>(null);
   const [caughtTotal, setCaughtTotal] = useState(0);
   const [postLog, setPostLog] = useState(false);
+
+  useEffect(() => { wakeIdentifyServer(); }, []);
 
   const { spotBird, updateSpottedEntry, allBirds, spottedBirds } = useBirdStore();
   const { totalSpotted, totalBirds } = useBirdCollection();

@@ -6,11 +6,15 @@ import base64
 import io
 import os
 import re
+import subprocess
 import tempfile
+import threading
+from contextlib import asynccontextmanager
 from datetime import date, datetime
 
 import httpx
 from fastapi import FastAPI, UploadFile, File, Form, Header
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -33,7 +37,15 @@ except Exception as e:
     print(f"WARNING: birdnetlib import failed: {e}")
     traceback.print_exc()
 
-app = FastAPI(title="BirdDex BirdNET Server", version="1.0.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # In the background, so Photo ID and /health answer right away.
+    threading.Thread(target=warm_up, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="BirdDex BirdNET Server", version="1.0.0", lifespan=_lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -50,6 +62,51 @@ if BIRDNET_AVAILABLE:
         print("BirdNET analyzer loaded successfully.")
     except Exception as e:
         print(f"Failed to load analyzer: {e}")
+
+# The analyzer keeps its results on itself, so only one recording at a time.
+_analyzer_lock = threading.Lock()
+
+
+def _analyze(path: str, lat: float, lng: float) -> list[dict]:
+    with _analyzer_lock:
+        recording = Recording(
+            analyzer,
+            path,
+            date=datetime.now(),  # birdnetlib converts to week_48 internally
+            lat=lat,
+            lon=lng,
+            sensitivity=1.0,
+            overlap=0.0,
+        )
+        recording.analyze()
+        return recording.detections
+
+
+def warm_up() -> None:
+    """Analyze 3 seconds of quiet noise, so the first real recording isn't slow.
+
+    The first analysis makes the audio library compile itself, which took about
+    40 seconds on Railway. The Dockerfile runs this while building, which saves
+    the compiled code in the image. The server also runs it each time it starts.
+    """
+    if analyzer is None:
+        return
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+            path = tmp.name
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=r=48000:a=0.01:d=3",
+             "-c:a", "libopus", path],
+            check=True, timeout=30,
+        )
+        _analyze(path, 34.0195, -118.4912)
+        print("Warm-up finished.")
+    except Exception as e:
+        print(f"WARNING: warm-up failed (the first Sound ID will be slow): {e}")
+    finally:
+        if path and os.path.exists(path):
+            os.unlink(path)
 
 
 @app.get("/health")
@@ -244,21 +301,13 @@ async def identify_birds(
         tmp_path = tmp.name
 
     try:
-        recording = Recording(
-            analyzer,
-            tmp_path,
-            date=datetime.now(),  # birdnetlib converts to week_48 internally
-            lat=lat,
-            lon=lng,
-            sensitivity=1.0,
-            overlap=0.0,
-        )
-        recording.analyze()
+        # In a separate thread, so one recording doesn't hold up everyone else
+        detections = await run_in_threadpool(_analyze, tmp_path, lat, lng)
 
         # Deduplicate and sort by confidence
         seen = set()
         results = []
-        for d in recording.detections:
+        for d in detections:
             sci = d.get("scientific_name", "")
             if sci not in seen:
                 seen.add(sci)

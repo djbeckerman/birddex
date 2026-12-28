@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../store/useAuthStore';
+import { useBirdNames } from '../../hooks/useBirdNames';
 import { SPIRIT_BIRDS } from '../../data/spiritBirds';
 import { track } from '../../lib/posthog';
 import {
@@ -14,6 +15,7 @@ import {
   respondToRequest,
 } from '../../services/friendsService';
 import type { ActivityItem, FriendProfile, FriendRequest, PeckWithSender } from '../../services/friendsService';
+import type { SightingRow } from '../../types/database';
 import './FriendsPage.css';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -103,7 +105,11 @@ function RequestCard({
   );
 }
 
-function FriendRow({ friend, onClick }: { friend: FriendProfile; onClick: () => void }) {
+function FriendRow({ friend, birdName, onClick }: {
+  friend: FriendProfile;
+  birdName: (s: SightingRow) => string;
+  onClick: () => void;
+}) {
   const glow = getGlowColor(friend.spirit_bird_code);
   return (
     <div className="fp-friend-row" onClick={onClick} role="button" tabIndex={0}
@@ -123,7 +129,7 @@ function FriendRow({ friend, onClick }: { friend: FriendProfile; onClick: () => 
         <span className="fp-friend-count">{friend.sightingCount} species</span>
         {friend.latestSighting && (
           <span className="fp-friend-latest">
-            Last: {friend.latestSighting.common_name ?? friend.latestSighting.species_code}
+            Last: {birdName(friend.latestSighting)}
           </span>
         )}
       </div>
@@ -134,10 +140,13 @@ function FriendRow({ friend, onClick }: { friend: FriendProfile; onClick: () => 
   );
 }
 
-function ActivityRow({ item }: { item: ActivityItem }) {
+function ActivityRow({ item, birdName }: {
+  item: ActivityItem;
+  birdName: (s: SightingRow) => string;
+}) {
   const glow = getGlowColor(item.profile.spirit_bird_code);
   const name = item.profile.display_name ?? item.profile.username ?? 'Someone';
-  const species = item.sighting.common_name ?? item.sighting.species_code;
+  const species = birdName(item.sighting);
   return (
     <div className="fp-activity-item">
       <SpiritAvatar
@@ -211,6 +220,11 @@ export function FriendsPage() {
     queryFn: () => getFriendActivity(session!.user.id),
     enabled: !!session,
   });
+
+  const birdName = useBirdNames([
+    ...friends.flatMap((f) => f.latestSighting ?? []),
+    ...activity.map((a) => a.sighting),
+  ]);
 
   const { data: pecks = [] } = useQuery<PeckWithSender[]>({
     queryKey: ['pecks', session?.user.id],
@@ -370,6 +384,7 @@ export function FriendsPage() {
             <FriendRow
               key={friend.id}
               friend={friend}
+              birdName={birdName}
               onClick={() => friend.username && navigate(`/profile/${friend.username}`)}
             />
           ))
@@ -393,7 +408,7 @@ export function FriendsPage() {
           <h2 className="fp-section-title">Recent Activity</h2>
           <div className="fp-activity-list">
             {activity.map((item) => (
-              <ActivityRow key={item.sighting.id} item={item} />
+              <ActivityRow key={item.sighting.id} item={item} birdName={birdName} />
             ))}
           </div>
         </div>

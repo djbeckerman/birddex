@@ -112,6 +112,34 @@ export async function fetchLocalBirds(lat: number, lng: number): Promise<Bird[]>
   }
 }
 
+/** True for real eBird codes like "amecro" (not our own "identify-…" ones). */
+export function isEBirdCode(code: string): boolean {
+  return /^[a-z0-9]+$/.test(code);
+}
+
+/**
+ * Look up names for species codes: "amecro" → "American Crow".
+ * Returns whatever it could find; empty if eBird is unavailable.
+ */
+export async function fetchBirdNames(
+  codes: string[],
+): Promise<Record<string, { comName: string; sciName: string }>> {
+  // eBird returns nothing at all if any one code isn't its own, so filter first
+  const valid = codes.filter(isEBirdCode);
+  if (valid.length === 0) return {};
+  try {
+    const { data } = await ebirdClient.get<Pick<Bird, 'speciesCode' | 'comName' | 'sciName'>[]>(
+      '/ref/taxonomy/ebird',
+      { params: { fmt: 'json', species: valid.join(',') } },
+    );
+    return Object.fromEntries(
+      (data ?? []).map((b) => [b.speciesCode, { comName: b.comName, sciName: b.sciName }]),
+    );
+  } catch {
+    return {};
+  }
+}
+
 /** Hardcoded fallback: 30 common coastal Southern California birds with estimated likelihood scores */
 const FALLBACK_LOCAL_BIRDS: Bird[] = [
   { speciesCode: 'brnpel',  comName: 'Brown Pelican',              sciName: 'Pelecanus occidentalis',     order: 'Pelecaniformes',    familyComName: 'Pelicans',          familySciName: 'Pelecanidae',       taxonOrder: 1,  category: 'species', observationCount: 95, likelihoodScore: 100 },

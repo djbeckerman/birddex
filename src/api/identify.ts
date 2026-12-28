@@ -14,6 +14,15 @@ export interface IdentifyMatch {
   photoUrl?: string | null; // fetched separately by the UI
 }
 
+/**
+ * Wake the server when Identify opens. It sleeps when nobody's using it, so
+ * this lets it start up while the person is still recording or picking a photo.
+ */
+export function wakeIdentifyServer(): void {
+  const serverUrl = (import.meta.env.VITE_BIRDNET_URL as string) || 'http://localhost:5001';
+  fetch(`${serverUrl}/health`).catch(() => { /* the real request will report any problem */ });
+}
+
 // ── Sound identification ──────────────────────────────────────────────────────
 
 export async function identifyBySound(
