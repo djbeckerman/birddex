@@ -10,8 +10,9 @@ import tempfile
 from datetime import date, datetime
 
 import httpx
-from fastapi import FastAPI, UploadFile, File, Form
+from fastapi import FastAPI, UploadFile, File, Form, Header
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 try:
     from PIL import Image
@@ -62,6 +63,9 @@ def health():
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 ANTHROPIC_MODEL = "claude-sonnet-5"
+# Fixed here, never taken from the request, so nobody can point the login check
+# at a database of their own. (The URL is public; it's in the website's code.)
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://cebklsusflxrmnvqiunv.supabase.co").rstrip("/")
 _SUPPORTED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 
 
@@ -80,14 +84,64 @@ def _build_photo_prompt(month: str, location_str: str) -> str:
     )
 
 
+def _photo_error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"matches": [], "error": message})
+
+
+_PHOTO_LOGIN_MESSAGE = "Please refresh BirdDex and log in to use Photo ID."
+
+
+async def _claim_photo_id(authorization: str, apikey: str) -> JSONResponse | None:
+    """Check the caller's BirdDex login and count this photo against the daily limits.
+
+    One database call does both (see supabase/migrations/006_photo_id_limits.sql).
+    Returns None if the photo may go ahead, otherwise the error to send back.
+    If the check itself fails, the photo is refused rather than let through.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{SUPABASE_URL}/rest/v1/rpc/claim_photo_id",
+                headers={"Authorization": authorization, "apikey": apikey},
+                json={},
+            )
+    except (httpx.HTTPError, UnicodeError):
+        return _photo_error(503, "Photo ID couldn't check your login. Please try again in a moment.")
+
+    if resp.status_code in (401, 403):
+        return _photo_error(401, _PHOTO_LOGIN_MESSAGE)
+
+    try:
+        result = resp.json() if resp.status_code == 200 else None
+    except ValueError:
+        result = None
+
+    if result == "ok":
+        return None
+    if result == "not_logged_in":
+        return _photo_error(401, _PHOTO_LOGIN_MESSAGE)
+    if result == "user_limit":
+        return _photo_error(429, "You've used all your photo IDs for today. They reset at midnight Pacific time.")
+    if result == "app_limit":
+        return _photo_error(429, "Photo ID has hit its limit for today. Please try again tomorrow.")
+
+    print(f"WARNING: claim_photo_id failed: HTTP {resp.status_code}")
+    return _photo_error(503, "Photo ID couldn't check your login. Please try again in a moment.")
+
+
 @app.post("/identify-photo")
 async def identify_photo(
     image: UploadFile = File(...),
     lat: float | None = Form(None),
     lng: float | None = Form(None),
+    authorization: str = Header(""),
+    apikey: str = Header(""),
 ):
     if not ANTHROPIC_API_KEY:
         return {"matches": [], "error": "Photo identification is not configured on the server (missing ANTHROPIC_API_KEY)."}
+
+    if not authorization.startswith("Bearer ") or not apikey:
+        return _photo_error(401, _PHOTO_LOGIN_MESSAGE)
 
     image_bytes = await image.read()
     filename = (image.filename or "").lower()
@@ -119,6 +173,11 @@ async def identify_photo(
         location_str = "Santa Monica, California"
 
     prompt = _build_photo_prompt(month, location_str)
+
+    # Last step before spending money, so an unreadable photo doesn't use up a turn.
+    refused = await _claim_photo_id(authorization, apikey)
+    if refused:
+        return refused
 
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:

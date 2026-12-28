@@ -571,10 +571,7 @@ function PhotoFlow({
     } catch (err: unknown) {
       const msg = (err as Error).message || 'Something went wrong. Please try again.';
       const isCredit = msg.toLowerCase().includes('credit') || msg.toLowerCase().includes('billing') || msg.toLowerCase().includes('quota');
-      const envHint = isCredit
-        ? ' If this persists, check that your API key in the .env file has sufficient credits.'
-        : ' If this persists, verify your VITE_ANTHROPIC_API_KEY in the .env file.';
-      setErrorMsg(msg + envHint);
+      setErrorMsg(isCredit ? 'Photo ID is unavailable right now. Please try again later.' : msg);
       setState('error');
     }
   };

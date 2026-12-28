@@ -56,7 +56,9 @@ export function InvitePage() {
       el.content = val;
     };
     setMeta('og:title', `${name} invited you to BirdDex`);
-    setMeta('og:description', `${name} has spotted ${sightingCount} bird species. Join BirdDex to track your own sightings!`);
+    setMeta('og:description', sightingCount > 0
+      ? `${name} has spotted ${sightingCount} bird species. Join BirdDex to track your own sightings!`
+      : 'Join BirdDex to track your own sightings!');
     if (profile.spirit_bird_photo_url) setMeta('og:image', profile.spirit_bird_photo_url);
     setMeta('og:url', `${APP_URL}/invite/${username}`);
     return () => { document.title = 'BirdDex — My Field Journal'; };

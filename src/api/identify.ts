@@ -4,6 +4,8 @@
  * - Photo: sends image to Anthropic Claude vision API
  */
 
+import { supabase } from '../lib/supabase';
+
 export interface IdentifyMatch {
   commonName: string;
   scientificName: string;
@@ -47,7 +49,8 @@ export async function identifyBySound(
 
 // ── Photo identification ──────────────────────────────────────────────────────
 // Runs server-side (via the same Railway server that powers sound ID) so the
-// Anthropic API key never ships in the client bundle.
+// Anthropic API key never ships in the client bundle. The server only accepts
+// logged-in BirdDex users, with a daily limit for each one.
 
 export async function identifyByPhoto(
   imageFile: File,
@@ -61,7 +64,17 @@ export async function identifyByPhoto(
   if (lat != null) form.append('lat', String(lat));
   if (lng != null) form.append('lng', String(lng));
 
-  const res = await fetch(`${serverUrl}/identify-photo`, { method: 'POST', body: form });
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error('Please log in to use Photo ID.');
+
+  const res = await fetch(`${serverUrl}/identify-photo`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      apikey: import.meta.env.VITE_SUPABASE_ANON_KEY as string,
+    },
+    body: form,
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({})) as { error?: string };
     throw new Error(err.error ?? `Server error ${res.status}`);

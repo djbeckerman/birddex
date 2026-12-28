@@ -70,7 +70,7 @@ export function ProfilePage() {
     enabled: !!profile?.id && (profile.is_public || isOwnProfile),
   });
 
-  const { data: friendshipStatus = 'none' } = useQuery({
+  const { data: friendshipStatus = 'none', isLoading: friendshipLoading } = useQuery({
     queryKey: ['friendship-status', session?.user.id, profile?.id],
     queryFn: () => friendsService.getFriendshipStatus(session!.user.id, profile!.id),
     enabled: !!session && !!profile?.id && !isOwnProfile,
@@ -109,7 +109,9 @@ export function ProfilePage() {
       el.content = content;
     };
     setMeta('og:title', `${name} on BirdDex`);
-    setMeta('og:description', `${name} has spotted ${count} bird species. Check out their collection!`);
+    setMeta('og:description', count > 0
+      ? `${name} has spotted ${count} bird species. Check out their collection!`
+      : `See ${name}'s profile on BirdDex.`);
     if (profile.spirit_bird_photo_url) setMeta('og:image', profile.spirit_bird_photo_url);
     setMeta('og:url', `${APP_URL}/profile/${profile.username}`);
     return () => { document.title = 'BirdDex — My Field Journal'; };
@@ -118,6 +120,10 @@ export function ProfilePage() {
   // ── Derived data ──────────────────────────────────────────────
   const spiritBird = SPIRIT_BIRDS.find((b) => b.speciesCode === profile?.spirit_bird_code);
   const isFriend = friendshipStatus === 'accepted';
+  // Sightings are friends-only (migration 005), so for anyone else an empty
+  // list means "hidden", not "none".
+  const sightingsHidden = !isOwnProfile && !isFriend;
+  const theirName = profile?.display_name ?? profile?.username ?? 'this birder';
   const mySpeciesCodes = new Set(Object.keys(spottedBirds));
 
   const sharedCount = isFriend
@@ -184,9 +190,11 @@ export function ProfilePage() {
       <div className="pp-header">
         <h1 className="pp-display-name">{profile.display_name ?? profile.username}</h1>
         {profile.username && <p className="pp-username">@{profile.username}</p>}
-        <div className="pp-stats-row">
-          <span className="pp-stat-chip">{sightings.length} species spotted</span>
-        </div>
+        {!sightingsHidden && (
+          <div className="pp-stats-row">
+            <span className="pp-stat-chip">{sightings.length} species spotted</span>
+          </div>
+        )}
       </div>
 
       {/* ── Action button ─────────────────────────── */}
@@ -250,8 +258,16 @@ export function ProfilePage() {
       )}
 
       {/* ── Collection grid ───────────────────────── */}
-      {sightingsLoading ? (
+      {sightingsLoading || friendshipLoading ? (
         <p className="pp-muted pp-grid-loading">Loading collection…</p>
+      ) : sightingsHidden ? (
+        <p className="pp-muted pp-grid-loading">
+          {friendshipStatus === 'pending_sent'
+            ? `You'll see their birds once ${theirName} accepts your request.`
+            : friendshipStatus === 'pending_received'
+              ? `Accept ${theirName}'s request to see their birds.`
+              : `Add ${theirName} as a friend to see their birds.`}
+        </p>
       ) : sightings.length === 0 ? (
         <p className="pp-muted pp-grid-loading">No sightings yet.</p>
       ) : (
